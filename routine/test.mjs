@@ -20,3 +20,20 @@ const atom = `<feed><title>Chan</title><entry><yt:videoId>abcDEF12345</yt:videoI
 <entry><yt:videoId>shortID1234</yt:videoId><title>A short</title><link rel="alternate" href="https://www.youtube.com/shorts/shortID1234"/></entry></feed>`;
 assert.deepEqual(parseFeed(atom), [{ title: 'Vid', url: 'https://www.youtube.com/watch?v=abcDEF12345', video_id: 'abcDEF12345' }]);
 console.log('feed parser ok');
+
+// VAPID: public key derives from the private JWK, and the auth header's JWT verifies against it.
+import { generateKeyPair, exportJWK, jwtVerify, importJWK, base64url } from 'jose';
+import { vapidPublicKey, vapidAuth, dayMatches } from './src/push.js';
+const { privateKey, publicKey } = await generateKeyPair('ES256', { extractable: true });
+const jwk = await exportJWK(privateKey);
+const pub = await exportJWK(publicKey);
+assert.equal(vapidPublicKey(jwk), base64url.encode(new Uint8Array([4, ...base64url.decode(pub.x), ...base64url.decode(pub.y)])));
+assert.equal(base64url.decode(vapidPublicKey(jwk)).length, 65);
+const auth = await vapidAuth('https://web.push.apple.com/abc', jwk, 'https://me.example');
+const [, t, k] = auth.match(/^vapid t=([^,]+), k=(.+)$/);
+const { payload } = await jwtVerify(t, await importJWK(pub, 'ES256'));
+assert.equal(payload.aud, 'https://web.push.apple.com');
+assert.equal(payload.sub, 'https://me.example');
+assert.equal(k, vapidPublicKey(jwk));
+assert.ok(dayMatches('weekday', 1) && !dayMatches('weekday', 6) && dayMatches('weekend', 0) && dayMatches('daily', 3));
+console.log('vapid ok');

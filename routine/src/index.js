@@ -2,12 +2,42 @@ import { neon } from '@neondatabase/serverless';
 import { createRemoteJWKSet, jwtVerify } from 'jose';
 import { parseFeed, tag, attr, decodeEntities } from './feed.js';
 import { CHARACTERS } from './characters.js';
+import { STEPS, dayMatches, sendPush, vapidPublicKey } from './push.js';
 
 const MAX_AUDIO = 8 * 1024 * 1024;
 const CHAT_MODEL = '@cf/google/gemma-4-26b-a4b-it';
+const DEFINE_MODEL = '@cf/meta/llama-3.3-70b-instruct-fp8-fast'; // picks the in-context sense more reliably
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const json = (data, status = 200) => Response.json(data, { status });
 const kstToday = (now = Date.now()) => new Date(now + 9 * 36e5).toISOString().slice(0, 10);
+const HHMM = /^([01]\d|2[0-3]):[0-5]\d$/;
+const ai = async (env, messages, max, model = CHAT_MODEL) => {
+  const out = await env.AI.run(model, {
+    messages,
+    max_completion_tokens: max,
+    chat_template_kwargs: { enable_thinking: false }, // short answers; thinking only adds latency
+  });
+  const text = String(out?.choices?.[0]?.message?.content ?? out?.response ?? '').trim();
+  if (!text) console.error('empty AI reply', JSON.stringify(out).slice(0, 1500));
+  return text;
+};
+const getAlarms = async (env) => {
+  const saved = (await env.KV.get('alarms', 'json')) ?? {};
+  return STEPS.map((s) => ({ ...s, on: true, ...saved[s.id] }));
+};
+const vapidJwk = (env) => {
+  if (!env.VAPID_JWK) throw new Error('VAPID_JWK 비밀값이 없어요');
+  return JSON.parse(env.VAPID_JWK);
+};
+async function notifyAll(env) {
+  const subs = (await env.KV.get('subs', 'json')) ?? [];
+  const jwk = vapidJwk(env);
+  const results = await Promise.all(subs.map((s) => sendPush(s.endpoint, jwk, s.subject).then((r) => r.status, () => 0)));
+  results.forEach((st, i) => st >= 300 && console.error('push failed', st, new URL(subs[i].endpoint).host));
+  const alive = subs.filter((_, i) => results[i] !== 404 && results[i] !== 410); // 404/410 = subscription gone
+  if (alive.length !== subs.length) await env.KV.put('subs', JSON.stringify(alive));
+  return results;
+}
 
 // --- Auth: Cloudflare Access in front, JWT re-verified here so the Worker fails closed. ---
 let jwks;
@@ -26,6 +56,14 @@ async function authorized(req, env) {
 }
 
 export default {
+  // Every minute: KV only (Neon stays asleep). Sends a push when a routine alarm is due.
+  async scheduled(event, env) {
+    const now = new Date(event.scheduledTime + 9 * 36e5);
+    const hhmm = now.toISOString().slice(11, 16);
+    const due = (await getAlarms(env)).some((a) => a.on && a.time === hhmm && dayMatches(a.days, now.getUTCDay()));
+    if (due) await notifyAll(env);
+  },
+
   async fetch(req, env) {
     if (!(await authorized(req, env))) return new Response('Forbidden', { status: 403 });
     const url = new URL(req.url);
@@ -110,22 +148,51 @@ async function api(req, env, url) {
       const text = String(message ?? '').trim();
       if (!UUID.test(session ?? '') || !persona || !text || text.length > 2000) return json({ error: 'bad chat' }, 400);
       const history = (await sql`select role, content from messages where session = ${session} order by id desc limit 20`).reverse();
-      const out = await env.AI.run(CHAT_MODEL, {
-        messages: [{ role: 'system', content: persona.prompt }, ...history, { role: 'user', content: text }],
-        max_completion_tokens: 400,
-        chat_template_kwargs: { enable_thinking: false }, // short chat turns; thinking only adds latency
-      });
-      const reply = String(out?.choices?.[0]?.message?.content ?? out?.response ?? '').trim();
-      if (!reply) {
-        console.error('empty AI reply', JSON.stringify(out).slice(0, 1500));
-        return json({ error: 'AI 응답이 비어 있어요. 다시 시도해주세요.' }, 502);
-      }
+      const reply = await ai(env, [{ role: 'system', content: persona.prompt }, ...history, { role: 'user', content: text }], 400);
+      if (!reply) return json({ error: 'AI 응답이 비어 있어요. 다시 시도해주세요.' }, 502);
       await sql.transaction([
         sql`insert into messages (session, character, role, content) values (${session}, ${character}, 'user', ${text})`,
         sql`insert into messages (session, character, role, content) values (${session}, ${character}, 'assistant', ${reply})`,
       ]);
       return json({ reply });
     }
+
+    case 'POST define': {
+      const { word, context } = await req.json();
+      const w = String(word ?? '').trim().slice(0, 100);
+      if (!w) return json({ error: 'word 필요' }, 400);
+      const ko = await ai(env, [
+        { role: 'system', content: 'You are an English-Korean dictionary for a Korean learner. Reply with ONLY short Korean meanings, comma separated, at most 3. If a sentence is given, the FIRST meaning must be the one that fits that sentence (e.g. "bar" in a coffee shop = 바, 카운터). No explanation, no English, no quotes.' },
+        { role: 'user', content: context ? `Sentence: ${String(context).slice(0, 500)}\nWhat does "${w}" mean in this sentence?` : `Word: ${w}` },
+      ], 60, DEFINE_MODEL);
+      return json({ ko });
+    }
+
+    case 'GET alarms':
+      return json(await getAlarms(env));
+    case 'PUT alarms': {
+      const items = await req.json();
+      if (!Array.isArray(items)) return json({ error: 'bad alarms' }, 400);
+      const saved = {};
+      for (const it of items) {
+        if (!STEPS.some((s) => s.id === it.id) || !HHMM.test(it.time)) return json({ error: 'bad alarm' }, 400);
+        saved[it.id] = { time: it.time, on: !!it.on };
+      }
+      await env.KV.put('alarms', JSON.stringify(saved));
+      return json(await getAlarms(env));
+    }
+    case 'GET vapid':
+      return json({ key: vapidPublicKey(vapidJwk(env)) });
+    case 'POST push': {
+      const { endpoint } = await req.json();
+      if (!/^https:\/\/[^\s]{10,2000}$/.test(String(endpoint))) return json({ error: 'bad endpoint' }, 400);
+      const subs = ((await env.KV.get('subs', 'json')) ?? []).filter((s) => s.endpoint !== endpoint);
+      subs.push({ endpoint, subject: url.origin }); // VAPID `sub` claim: our own https origin
+      await env.KV.put('subs', JSON.stringify(subs));
+      return json({ ok: true });
+    }
+    case 'POST pushtest':
+      return json({ results: await notifyAll(env) });
 
     case 'GET feeds':
       return json(await sql`select id, url, title from feeds order by id`);

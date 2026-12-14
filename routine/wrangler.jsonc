@@ -6,6 +6,8 @@
   "assets": { "directory": "./public", "binding": "ASSETS", "run_worker_first": true },
   "ai": { "binding": "AI" },
   "workers_dev": true,
-  "preview_urls": false
-  // Secrets (wrangler secret put / dashboard): DATABASE_URL, ACCESS_TEAM_DOMAIN, ACCESS_AUD, ALLOWED_EMAIL
+  "preview_urls": false,
+  "triggers": { "crons": ["* * * * *"] },
+  "kv_namespaces": [{ "binding": "KV", "id": "057db9e9077e4d8e95d320796dd01690" }]
+  // Secrets (wrangler secret put / dashboard): DATABASE_URL, ACCESS_TEAM_DOMAIN, ACCESS_AUD, ALLOWED_EMAIL, VAPID_JWK
 }
