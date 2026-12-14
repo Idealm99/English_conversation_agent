@@ -6,13 +6,12 @@ import { STEPS, dayMatches, sendPush, vapidPublicKey } from './push.js';
 
 const MAX_AUDIO = 8 * 1024 * 1024;
 const CHAT_MODEL = '@cf/google/gemma-4-26b-a4b-it';
-const DEFINE_MODEL = '@cf/meta/llama-3.3-70b-instruct-fp8-fast'; // picks the in-context sense more reliably
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const json = (data, status = 200) => Response.json(data, { status });
 const kstToday = (now = Date.now()) => new Date(now + 9 * 36e5).toISOString().slice(0, 10);
 const HHMM = /^([01]\d|2[0-3]):[0-5]\d$/;
-const ai = async (env, messages, max, model = CHAT_MODEL) => {
-  const out = await env.AI.run(model, {
+const ai = async (env, messages, max) => {
+  const out = await env.AI.run(CHAT_MODEL, {
     messages,
     max_completion_tokens: max,
     chat_template_kwargs: { enable_thinking: false }, // short answers; thinking only adds latency
@@ -85,7 +84,7 @@ async function api(req, env, url) {
 
   switch (`${req.method} ${res}${rawId ? '/:id' : ''}`) {
     case 'GET cards':
-      return json(await sql`select id, kind, day, en, ko from cards order by day nulls last, id`);
+      return json(await sql`select id, kind, day, en, ko, tag from cards order by day nulls last, id`);
     case 'POST cards': {
       const items = await req.json();
       if (!Array.isArray(items) || !items.length || items.length > 500) return json({ error: 'items[] 필요' }, 400);
@@ -95,6 +94,11 @@ async function api(req, env, url) {
       }
       await sql.transaction(items.map((it) =>
         sql`insert into cards (kind, day, en, ko) values (${it.kind}, ${it.day ?? null}, ${it.en.trim()}, ${String(it.ko ?? '').trim()})`));
+      return json({ ok: true });
+    }
+    case 'PATCH cards/:id': {
+      const { ko } = await req.json();
+      await sql`update cards set ko = ${String(ko ?? '').trim().slice(0, 300)} where id = ${id}`;
       return json({ ok: true });
     }
     case 'DELETE cards/:id':
@@ -137,6 +141,16 @@ async function api(req, env, url) {
 
     case 'GET characters':
       return json(CHARACTERS.map(({ id, name, emoji, tagline }) => ({ id, name, emoji, tagline })));
+    case 'GET chats': // one row per past conversation, newest first
+      return json(await sql`select session, character, count(*)::int as n, max(created_at) as last,
+        (array_agg(content order by id) filter (where role = 'user'))[1] as title
+        from messages group by session, character order by last desc limit 100`);
+    case 'DELETE chat': {
+      const session = url.searchParams.get('session') ?? '';
+      if (!UUID.test(session)) return json({ error: 'bad session' }, 400);
+      await sql`delete from messages where session = ${session}`;
+      return json({ ok: true });
+    }
     case 'GET chat': {
       const session = url.searchParams.get('session') ?? '';
       if (!UUID.test(session)) return json({ error: 'bad session' }, 400);
@@ -162,9 +176,9 @@ async function api(req, env, url) {
       const w = String(word ?? '').trim().slice(0, 100);
       if (!w) return json({ error: 'word 필요' }, 400);
       const ko = await ai(env, [
-        { role: 'system', content: 'You are an English-Korean dictionary for a Korean learner. Reply with ONLY short Korean meanings, comma separated, at most 3. If a sentence is given, the FIRST meaning must be the one that fits that sentence (e.g. "bar" in a coffee shop = 바, 카운터). No explanation, no English, no quotes.' },
+        { role: 'system', content: 'You are an English-Korean dictionary for a Korean learner. Reply with ONLY short Korean meanings (Hangul only), comma separated, at most 3. If a sentence is given, the FIRST meaning must be the one that fits that sentence. No explanation, no English, no quotes.' },
         { role: 'user', content: context ? `Sentence: ${String(context).slice(0, 500)}\nWhat does "${w}" mean in this sentence?` : `Word: ${w}` },
-      ], 60, DEFINE_MODEL);
+      ], 60);
       return json({ ko });
     }
 

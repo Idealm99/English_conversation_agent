@@ -37,7 +37,7 @@ async function api(path, opts = {}) {
 }
 const send = (method) => (path, body) =>
   api(path, { method, headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
-const post = send('POST'), put = send('PUT');
+const post = send('POST'), put = send('PUT'), patch = send('PATCH');
 const del = (path) => api(path, { method: 'DELETE' });
 
 function toast(msg) {
@@ -82,9 +82,11 @@ const delBtn = (label, path, after) => {
 const parseLines = (text) => text.split('\n').map((l) => l.trim()).filter(Boolean)
   .map((l) => { const [en, ...ko] = l.split(/\s*[|\t]\s*/); return { en, ko: ko.join(' ') }; });
 
-const state = { cards: [], recordings: [], checks: new Set(), steps: [], day: 1, range: 0, hide: '' };
+const state = { cards: [], recordings: [], checks: new Set(), steps: [], day: 1, range: 0, hide: '', wordTab: 'mine', wordLimit: 200 };
 const sentences = () => state.cards.filter((c) => c.kind === 'sentence');
 const words = () => state.cards.filter((c) => c.kind === 'word');
+const myWords = () => words().filter((w) => !w.tag).reverse(); // newest first
+const ngslWords = () => words().filter((w) => w.tag === 'ngsl'); // imported in frequency order
 const maxDay = () => Math.max(0, ...sentences().map((c) => c.day ?? 0));
 
 // ---------- tabs & sheets ----------
@@ -336,21 +338,68 @@ $('#mic').onclick = () => { window.speechSynthesis?.cancel(); recog ? recog.stop
 $('#composer').onsubmit = (e) => { e.preventDefault(); sendChat($('#chatInput').value); };
 $('#chatInput').onkeydown = (e) => { if (e.key === 'Enter' && e.isComposing) e.preventDefault(); }; // finish Korean IME first
 $('#langBtn').onclick = () => { talk.lang = localStorage.lang = talk.lang === 'en-US' ? 'ko-KR' : 'en-US'; renderChips(); };
-$('#newChat').onclick = () => { localStorage.removeItem('session:' + talk.char); loadTalk(); };
+$('#newChat').onclick = () => {
+  if (!$('#chatLog .msg')) return; // already a fresh conversation
+  localStorage.removeItem('session:' + talk.char);
+  loadTalk();
+  toast('이전 대화는 "기록"에서 다시 볼 수 있어요');
+};
+$('#openHistory').onclick = renderHistory;
+async function renderHistory() {
+  const chats = await api('chats');
+  const when = (t) => new Date(t).toLocaleString('ko-KR', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' });
+  $('#historyList').replaceChildren(...(chats.length ? chats.map((c) => {
+    const ch = talk.chars?.find((x) => x.id === c.character);
+    const current = localStorage['session:' + c.character] === c.session;
+    const del = delBtn(c.title || '이 대화', `chat?session=${c.session}`, async () => { if (current) await loadTalk(); await renderHistory(); });
+    del.style.display = 'grid';
+    const row = h('div', { className: 'item tappable', role: 'button' },
+      h('span', { className: 'main' },
+        h('b', { className: 'one-line', textContent: c.title || '(내용 없음)' }),
+        h('small', { textContent: `${ch ? `${ch.emoji} ${ch.name}` : c.character} · ${when(c.last)} · ${c.n}개${current ? ' · 지금 대화' : ''}` })),
+      del);
+    row.onclick = () => {
+      localStorage['session:' + c.character] = c.session;
+      talk.char = localStorage.character = c.character;
+      $('#historySheet').close();
+      loadTalk();
+    };
+    return row;
+  }) : [h('div', { className: 'empty', textContent: '아직 대화 기록이 없어요.' })]));
+  if (!$('#historySheet').open) $('#historySheet').showModal();
+}
 
 // ---------- 단어장 ----------
+const tabWords = () => (state.wordTab === 'ngsl' ? ngslWords() : myWords());
 function renderWords() {
-  const all = words().reverse(), q = $('#wordSearch').value.trim().toLowerCase();
-  const shown = q ? all.filter((w) => `${w.en} ${w.ko}`.toLowerCase().includes(q)) : all;
-  $('#wordCount').textContent = `${all.length}개`;
-  $('#wordList').replaceChildren(...shown.map((w) => h('div', { className: 'item word' },
-    h('span', { className: 'main' }, h('b', { textContent: w.en }), w.ko && h('small', { textContent: w.ko })),
-    speakBtn(w.en),
-    delBtn(w.en, `cards/${w.id}`, loadCards))));
-  if (!shown.length) $('#wordList').replaceChildren(h('div', { className: 'empty', textContent: q ? '검색 결과가 없어요.'
+  const all = tabWords(), q = $('#wordSearch').value.trim().toLowerCase();
+  const matched = q ? all.filter((w) => `${w.en} ${w.ko}`.toLowerCase().includes(q)) : all;
+  const shown = matched.slice(0, state.wordLimit); // ponytail: paged render; 2800 rows at once lag on phones
+  $$('#wordTabs button').forEach((b) => b.setAttribute('aria-pressed', b.dataset.wt === state.wordTab));
+  $('#wordCount').textContent = q ? `${matched.length} / ${all.length}개` : `${all.length}개`;
+  $('#wordMore').hidden = matched.length <= shown.length;
+  $('#wordMore').textContent = `더 보기 (${matched.length - shown.length}개 남음)`;
+  $('#wordList').replaceChildren(...shown.map((w) => {
+    const row = h('div', { className: 'item word tappable', title: '눌러서 뜻 고치기' },
+      h('span', { className: 'main' }, h('b', { textContent: w.en }), w.ko && h('small', { textContent: w.ko })),
+      speakBtn(w.en),
+      delBtn(w.en, `cards/${w.id}`, loadCards));
+    row.onclick = async () => {
+      if (!getSelection().isCollapsed) return;
+      const ko = prompt(`“${w.en}” 뜻`, w.ko);
+      if (ko == null || ko.trim() === w.ko) return;
+      await patch(`cards/${w.id}`, { ko });
+      w.ko = ko.trim();
+      renderWords();
+    };
+    return row;
+  }));
+  if (!shown.length) $('#wordList').replaceChildren(h('div', { className: 'empty', textContent: q ? '검색 결과가 없어요.' : state.wordTab === 'ngsl' ? 'NGSL 단어가 아직 없어요.'
     : '아직 단어가 없어요. 오른쪽 위 ＋단어를 누르거나, 문장·대화에서 모르는 단어를 길게 눌러 선택하세요.' }));
 }
-$('#wordSearch').oninput = renderWords;
+$('#wordSearch').oninput = () => { state.wordLimit = 200; renderWords(); };
+$('#wordMore').onclick = () => { state.wordLimit += 300; renderWords(); };
+$$('#wordTabs button').forEach((b) => b.onclick = () => { state.wordTab = b.dataset.wt; state.wordLimit = 200; renderWords(); scrollTo(0, 0); });
 $('#addWordBulk').onclick = async () => {
   const items = parseLines($('#wordBulk').value).map((x) => ({ ...x, kind: 'word' }));
   if (!items.length) return;
@@ -361,8 +410,8 @@ $('#addWordBulk').onclick = async () => {
 };
 $('#exportAnki').onclick = () => {
   const clean = (s) => String(s ?? '').replace(/[\t\r\n]+/g, ' ');
-  const tsv = words().map((w) => `${clean(w.en)}\t${clean(w.ko)}`).join('\n');
-  h('a', { href: URL.createObjectURL(new Blob([tsv], { type: 'text/plain' })), download: `words-${kst()}.txt` }).click();
+  const tsv = tabWords().map((w) => `${clean(w.en)}\t${clean(w.ko)}`).join('\n');
+  h('a', { href: URL.createObjectURL(new Blob([tsv], { type: 'text/plain' })), download: `${state.wordTab === 'ngsl' ? 'ngsl' : 'words'}-${kst()}.txt` }).click();
 };
 
 // Quick add: header button, or select any text in a sentence / chat bubble.
@@ -401,10 +450,10 @@ $('#wordForm').onsubmit = async (e) => {
   e.preventDefault();
   const en = $('#wEn').value.trim();
   if (!en) return $('#wEn').focus();
-  if (words().some((w) => w.en.toLowerCase() === en.toLowerCase())) return toast('이미 단어장에 있어요');
+  if (myWords().some((w) => w.en.toLowerCase() === en.toLowerCase())) return toast('이미 내 단어에 있어요');
   if (!$('#wKo').value.trim()) await define().catch(() => {});
   await post('cards', [{ kind: 'word', en, ko: $('#wKo').value.trim() }]);
-  toast(`“${en}” 저장됨`);
+  toast(`“${en}” 내 단어에 저장됨`);
   await loadCards();
   if (!keepOpen) return $('#wordSheet').close();
   $('#wEn').value = $('#wKo').value = $('#wCtx').textContent = wordCtx = '';

@@ -6,6 +6,8 @@ create table if not exists cards (
   ko text not null default '',
   created_at timestamptz not null default now()
 );
+-- tag: 'ngsl' = imported NGSL list, null = my own words
+alter table cards add column if not exists tag text;
 
 -- ponytail: audio lives in Postgres as bytea (one store, no signing). Move to the Neon `uploads` bucket if it outgrows the DB quota.
 create table if not exists recordings (
