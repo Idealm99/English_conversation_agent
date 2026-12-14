@@ -1,0 +1,440 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>영어 루틴</title>
+<style>
+  :root { color-scheme: light dark; --line: #8884; --accent: #2f7d5b; }
+  * { box-sizing: border-box; }
+  body { margin: 0 auto; max-width: 640px; padding: 0 16px 80px; font: 16px/1.5 system-ui, -apple-system, "Apple SD Gothic Neo", sans-serif; }
+  header { position: sticky; top: 0; padding: 12px 0 8px; background: Canvas; border-bottom: 1px solid var(--line); z-index: 1; }
+  h1 { font-size: 1.1rem; margin: 0 0 8px; }
+  nav { display: flex; gap: 6px; }
+  button, select, input, textarea { font: inherit; }
+  button { padding: 6px 12px; border: 1px solid var(--line); border-radius: 8px; background: none; color: inherit; cursor: pointer; }
+  button[aria-pressed="true"] { background: var(--accent); border-color: var(--accent); color: #fff; }
+  .row { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; margin: 12px 0; }
+  .grow { flex: 1; }
+  h2 { font-size: 1.2rem; margin: 20px 0 8px; }
+  h3 { font-size: 1rem; margin: 24px 0 8px; }
+  h4 { margin: 16px 0 4px; color: GrayText; font-size: .9rem; }
+  ul, ol { padding-left: 0; list-style: none; margin: 0; }
+  #checklist li { padding: 6px 0; }
+  #checklist input { width: 20px; height: 20px; vertical-align: middle; margin-right: 8px; accent-color: var(--accent); }
+  #streak { display: flex; gap: 3px; margin-top: 8px; }
+  #streak span { flex: 1; text-align: center; font-size: .7rem; padding: 4px 0; border-radius: 4px;
+    background: color-mix(in srgb, var(--accent) calc(var(--a) * 100%), transparent); outline: 1px solid var(--line); }
+  .card { padding: 10px 0; border-bottom: 1px solid var(--line); display: flex; gap: 8px; cursor: pointer; }
+  .card .en { font-size: 1.1rem; }
+  .card .ko { color: GrayText; font-size: .9rem; }
+  .hide-en .card:not(.show) .en, .hide-ko .card:not(.show) .ko { filter: blur(6px); }
+  .x { border: none; padding: 0 4px; color: GrayText; align-self: flex-start; }
+  .rec { padding: 8px 0; border-bottom: 1px solid var(--line); }
+  .rec small, .pod small { display: block; color: GrayText; }
+  audio, iframe { width: 100%; margin-top: 4px; }
+  iframe { aspect-ratio: 16 / 9; border: 0; }
+  #rec.on { background: #c0392b; border-color: #c0392b; color: #fff; }
+  textarea { width: 100%; min-height: 140px; padding: 8px; }
+  input[type=number] { width: 5em; padding: 4px; }
+  input[type=url] { padding: 6px; }
+  details { margin: 16px 0; }
+  summary { cursor: pointer; color: var(--accent); }
+  .pod { padding: 10px 0; border-bottom: 1px solid var(--line); }
+  .pod.today { padding: 12px; border: 2px solid var(--accent); border-radius: 10px; margin-bottom: 12px; }
+  .empty { color: GrayText; }
+  #chatLog { display: flex; flex-direction: column; gap: 8px; margin: 12px 0; }
+  .msg { max-width: 85%; padding: 8px 12px; border-radius: 14px; white-space: pre-wrap; }
+  .msg.user { align-self: flex-end; background: var(--accent); color: #fff; }
+  .msg.assistant { align-self: flex-start; background: #8882; cursor: pointer; }
+  .chatbar { position: sticky; bottom: 0; background: Canvas; padding: 8px 0; margin: 0; }
+  .chatbar input { padding: 8px; }
+  #mic.on { background: #c0392b; border-color: #c0392b; color: #fff; }
+</style>
+</head>
+<body>
+<header>
+  <h1>영어 루틴</h1>
+  <nav>
+    <button data-tab="today" aria-pressed="true">오늘</button>
+    <button data-tab="talk">회화</button>
+    <button data-tab="words">단어장</button>
+    <button data-tab="podcast">팟캐스트</button>
+  </nav>
+</header>
+
+<main>
+  <section id="today">
+    <h2 id="todayTitle"></h2>
+    <ul id="checklist"></ul>
+    <div id="streak" title="최근 14일 체크"></div>
+
+    <div class="row" style="margin-top:28px">
+      <button id="prevDay" aria-label="이전 Day">◀</button>
+      <h2 id="dayLabel" style="margin:0"></h2>
+      <button id="nextDay" aria-label="다음 Day">▶</button>
+      <span class="grow"></span>
+      <button id="newDay">+ 새 Day</button>
+    </div>
+    <div class="row" id="ranges">
+      <button data-range="0">이 Day만</button>
+      <button data-range="1">+어제 (평일 복습)</button>
+      <button data-range="4">최근 5일 (주말 복습)</button>
+      <select id="hide" aria-label="가리기">
+        <option value="">모두 보기</option>
+        <option value="hide-en">영어 가리기</option>
+        <option value="hide-ko">뜻 가리기</option>
+      </select>
+    </div>
+    <ul id="sentenceList"></ul>
+
+    <h3>녹음</h3>
+    <button id="rec">● 녹음 시작</button>
+    <ul id="recList"></ul>
+
+    <details id="addSentences">
+      <summary>문장 추가</summary>
+      <div class="row">Day <input type="number" id="addDay" min="1"></div>
+      <textarea id="sentenceInput" placeholder="한 줄에 한 문장: English sentence | 한국어 뜻&#10;I'm on my way. | 가는 중이야."></textarea>
+      <button id="addSentenceBtn">추가</button>
+    </details>
+  </section>
+
+  <section id="talk" hidden>
+    <div class="row">
+      <select id="character" class="grow" aria-label="대화 상대"></select>
+      <button id="newChat">새 대화</button>
+    </div>
+    <div class="row">
+      <label><input type="checkbox" id="speak" checked> 답변 읽어주기</label>
+      <label><input type="checkbox" id="handsFree"> 핸즈프리</label>
+      <select id="lang" aria-label="말하는 언어"><option value="en-US">🎤 English</option><option value="ko-KR">🎤 한국어</option></select>
+    </div>
+    <div id="chatLog"></div>
+    <div class="row chatbar">
+      <button id="mic" title="말하기">🎤</button>
+      <input id="chatInput" class="grow" placeholder="영어로 말하거나 입력하세요" enterkeyhint="send">
+      <button id="sendChat">보내기</button>
+    </div>
+  </section>
+
+  <section id="words" hidden>
+    <details open>
+      <summary>단어 추가</summary>
+      <textarea id="wordInput" placeholder="한 줄에 하나: word | 뜻&#10;commute | 통근하다"></textarea>
+      <button id="addWordBtn">추가</button>
+    </details>
+    <h3 id="wordCount"></h3>
+    <ul id="wordList"></ul>
+  </section>
+
+  <section id="podcast" hidden>
+    <h2>오늘의 팟캐스트</h2>
+    <div id="podcastList"></div>
+    <h3>피드 (매일 돌아가며 1편씩)</h3>
+    <ul id="feedList"></ul>
+    <div class="row">
+      <input type="url" id="feedInput" class="grow" placeholder="팟캐스트 RSS 또는 유튜브 채널 주소">
+      <button id="addFeedBtn">추가</button>
+    </div>
+    <p class="empty">스포티파이 팟캐스트는 대부분 RSS 주소가 따로 있어요. 그 주소를 넣어주세요.</p>
+  </section>
+</main>
+
+<script>
+const $ = (s) => document.querySelector(s);
+const h = (tag, props = {}, ...kids) => {
+  const el = Object.assign(document.createElement(tag), props);
+  el.append(...kids.filter((k) => k != null && k !== false));
+  return el;
+};
+const kst = (offsetDays = 0) => new Date(Date.now() + 9 * 36e5 + offsetDays * 864e5).toISOString().slice(0, 10);
+
+async function api(path, opts = {}) {
+  let res;
+  try { res = await fetch('/api/' + path, opts); }
+  catch (e) {
+    if (confirm('연결이 끊겼어요 (로그인이 만료됐을 수 있어요). 새로고침할까요?')) location.reload();
+    throw e;
+  }
+  if (!res.ok) {
+    const msg = (await res.json().catch(() => ({}))).error || `${res.status} ${res.statusText}`;
+    alert(msg);
+    throw new Error(msg);
+  }
+  return (res.headers.get('content-type') || '').includes('json') ? res.json() : res.blob();
+}
+const post = (path, body) => api(path, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
+const del = (path) => api(path, { method: 'DELETE' });
+const delBtn = (label, path, after) => {
+  const b = h('button', { className: 'x', textContent: '×', title: '삭제' });
+  b.onclick = async (e) => {
+    e.stopPropagation();
+    if (!confirm(`"${label}" 삭제할까요?`)) return;
+    await del(path);
+    await after();
+  };
+  return b;
+};
+// "English | 한국어" per line; tab-separated (spreadsheet/Anki paste) also works.
+const parseLines = (text) => text.split('\n').map((l) => l.trim()).filter(Boolean)
+  .map((l) => { const [en, ...ko] = l.split(/\s*[|\t]\s*/); return { en, ko: ko.join(' ') }; });
+
+const state = { cards: [], recordings: [], checks: new Set(), day: null, range: 0 };
+const isWeekend = () => [0, 6].includes(new Date(kst()).getUTCDay());
+
+// ---------- Tabs ----------
+document.querySelectorAll('nav button').forEach((b) => b.onclick = () => {
+  document.querySelectorAll('nav button').forEach((x) => x.setAttribute('aria-pressed', x === b));
+  document.querySelectorAll('main section').forEach((s) => s.hidden = s.id !== b.dataset.tab);
+  if (b.dataset.tab === 'podcast') renderPodcast();
+  if (b.dataset.tab === 'talk') loadTalk();
+});
+
+// ---------- Checklist ----------
+const WEEKDAY = [
+  ['morning', '아침 10분 — 오늘 10문장 소리 내어 읽고 녹음'],
+  ['commute', '출근길 — 녹음 반복 듣기 + Anki'],
+  ['evening', '퇴근길 — 녹음 다시 듣기'],
+  ['night', '자기 전 5분 — 오늘·어제 문장 복습'],
+  ['podcast', '팟캐스트 1편'],
+];
+const WEEKEND = [['weekly', '이번 주 문장 전부 훑기 (최근 5일)'], ['podcast', '팟캐스트 1편']];
+
+function renderChecks() {
+  const today = kst(), dow = new Date(today).getUTCDay();
+  $('#todayTitle').textContent = `${+today.slice(5, 7)}월 ${+today.slice(8)}일 (${'일월화수목금토'[dow]})`;
+  $('#checklist').replaceChildren(...(isWeekend() ? WEEKEND : WEEKDAY).map(([step, label]) => {
+    const key = `${today}|${step}`;
+    const cb = h('input', { type: 'checkbox', checked: state.checks.has(key) });
+    cb.onchange = async () => {
+      cb.checked ? state.checks.add(key) : state.checks.delete(key);
+      renderStreak();
+      await post('checks', { date: today, step, done: cb.checked });
+    };
+    return h('li', {}, h('label', {}, cb, label));
+  }));
+  renderStreak();
+}
+function renderStreak() {
+  $('#streak').replaceChildren(...Array.from({ length: 14 }, (_, i) => {
+    const d = kst(i - 13);
+    const n = [...state.checks].filter((k) => k.startsWith(d)).length;
+    return h('span', { title: `${d}: ${n}개 완료`, style: `--a:${Math.min(n / 4, 1)}`, textContent: +d.slice(8) });
+  }));
+}
+
+// ---------- Sentences & recordings ----------
+const sentences = () => state.cards.filter((c) => c.kind === 'sentence');
+const maxDay = () => Math.max(0, ...sentences().map((c) => c.day ?? 0));
+const shownDays = () => { const out = []; for (let d = state.day; d >= Math.max(1, state.day - state.range); d--) out.push(d); return out; };
+function setDay(d) { state.day = Math.max(1, Math.min(maxDay() + 1, d)); $('#addDay').value = state.day; renderDay(); }
+
+function renderDay() {
+  $('#dayLabel').textContent = `Day ${state.day}`;
+  document.querySelectorAll('#ranges button').forEach((b) => b.setAttribute('aria-pressed', +b.dataset.range === state.range));
+  const days = shownDays();
+  const list = days.flatMap((d) => {
+    const items = sentences().filter((c) => c.day === d);
+    return [days.length > 1 && h('h4', { textContent: `Day ${d}` }), ...items.map((c) => {
+      const li = h('li', { className: 'card' },
+        h('div', { className: 'grow' }, h('div', { className: 'en', textContent: c.en }), c.ko && h('div', { className: 'ko', textContent: c.ko })),
+        delBtn(c.en, `cards/${c.id}`, loadCards));
+      li.onclick = () => li.classList.toggle('show');
+      return li;
+    })];
+  });
+  $('#sentenceList').replaceChildren(...(list.some((x) => x && x.tagName === 'LI') ? list
+    : [h('li', { className: 'empty', textContent: `Day ${state.day}에 문장이 없어요. 아래 "문장 추가"에서 넣어주세요.` })]));
+
+  const recs = state.recordings.filter((r) => days.includes(r.day)).reverse();
+  $('#recList').replaceChildren(...recs.map((r) => {
+    const audio = h('audio', { controls: true, loop: true });
+    blobUrl(r.id).then((u) => audio.src = u);
+    const when = new Date(r.created_at).toLocaleString('ko-KR', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' });
+    return h('li', { className: 'rec' },
+      h('div', { className: 'row', style: 'margin:0' }, h('small', { className: 'grow', textContent: `Day ${r.day} · ${when}` }),
+        delBtn(`Day ${r.day} 녹음`, `recordings/${r.id}`, loadRecordings)),
+      audio);
+  }));
+}
+
+// Fetch recordings as blobs: iOS Safari won't play <audio> from a URL without Range support.
+const urls = new Map();
+const blobUrl = (id) => {
+  if (!urls.has(id)) urls.set(id, api(`recordings/${id}`).then((b) => URL.createObjectURL(b)));
+  return urls.get(id);
+};
+
+async function loadCards() { state.cards = await api('cards'); renderDay(); renderWords(); }
+async function loadRecordings() { state.recordings = await api('recordings'); renderDay(); }
+
+$('#prevDay').onclick = () => setDay(state.day - 1);
+$('#nextDay').onclick = () => setDay(state.day + 1);
+$('#newDay').onclick = () => { setDay(maxDay() + 1); $('#addSentences').open = true; $('#sentenceInput').focus(); };
+document.querySelectorAll('#ranges button').forEach((b) => b.onclick = () => { state.range = +b.dataset.range; renderDay(); });
+$('#hide').onchange = (e) => $('#sentenceList').className = e.target.value;
+
+$('#addSentenceBtn').onclick = async () => {
+  const day = +$('#addDay').value;
+  const items = parseLines($('#sentenceInput').value).map((x) => ({ ...x, kind: 'sentence', day }));
+  if (!day || !items.length) return alert('Day와 문장을 입력해주세요.');
+  await post('cards', items);
+  $('#sentenceInput').value = '';
+  state.day = day;
+  await loadCards();
+  setDay(day);
+};
+
+let recorder;
+$('#rec').onclick = async () => {
+  if (recorder?.state === 'recording') return recorder.stop();
+  let stream;
+  try { stream = await navigator.mediaDevices.getUserMedia({ audio: true }); }
+  catch { return alert('마이크 권한이 필요해요.'); }
+  const day = state.day, chunks = [];
+  recorder = new MediaRecorder(stream);
+  recorder.ondataavailable = (e) => chunks.push(e.data);
+  recorder.onstop = async () => {
+    stream.getTracks().forEach((t) => t.stop());
+    $('#rec').classList.remove('on');
+    $('#rec').textContent = '저장 중…';
+    try {
+      const blob = new Blob(chunks, { type: recorder.mimeType || 'audio/webm' });
+      await api(`recordings?day=${day}`, { method: 'POST', headers: { 'content-type': blob.type }, body: blob });
+      await loadRecordings();
+    } finally { $('#rec').textContent = '● 녹음 시작'; }
+  };
+  recorder.start();
+  $('#rec').classList.add('on');
+  $('#rec').textContent = `■ 정지 (Day ${day})`;
+};
+
+// ---------- Words ----------
+function renderWords() {
+  const words = state.cards.filter((c) => c.kind === 'word').reverse();
+  $('#wordCount').textContent = `단어 ${words.length}개`;
+  $('#wordList').replaceChildren(...(words.length ? words.map((w) => h('li', { className: 'card' },
+    h('div', { className: 'grow' }, h('div', { className: 'en', textContent: w.en }), w.ko && h('div', { className: 'ko', textContent: w.ko })),
+    delBtn(w.en, `cards/${w.id}`, loadCards)))
+    : [h('li', { className: 'empty', textContent: '아직 단어가 없어요.' })]));
+}
+$('#addWordBtn').onclick = async () => {
+  const items = parseLines($('#wordInput').value).map((x) => ({ ...x, kind: 'word' }));
+  if (!items.length) return;
+  await post('cards', items);
+  $('#wordInput').value = '';
+  await loadCards();
+};
+
+// ---------- Podcast ----------
+async function renderPodcast() {
+  $('#podcastList').replaceChildren(h('p', { className: 'empty', textContent: '불러오는 중…' }));
+  const [pods, feeds] = await Promise.all([api('podcasts'), api('feeds')]);
+  const today = kst();
+  $('#podcastList').replaceChildren(...(pods.length ? pods.map((p) => {
+    const isToday = p.date === today;
+    const player = p.video_id
+      ? isToday && h('iframe', { src: `https://www.youtube-nocookie.com/embed/${p.video_id}`, allow: 'encrypted-media; picture-in-picture', allowFullscreen: true })
+      : h('audio', { controls: true, preload: 'none', src: p.url });
+    return h('article', { className: isToday ? 'pod today' : 'pod' },
+      h('small', { textContent: `${isToday ? '오늘' : p.date} · ${p.feed}` }),
+      h('a', { href: p.url, target: '_blank', rel: 'noopener', textContent: p.title }),
+      player);
+  }) : [h('p', { className: 'empty', textContent: '에피소드를 가져오지 못했어요. 피드를 추가하거나 확인해주세요.' })]));
+  $('#feedList').replaceChildren(...feeds.map((f) => h('li', { className: 'card' },
+    h('div', { className: 'grow' }, h('div', { textContent: f.title }), h('div', { className: 'ko', textContent: f.url })),
+    delBtn(f.title, `feeds/${f.id}`, renderPodcast))));
+}
+$('#addFeedBtn').onclick = async () => {
+  const url = $('#feedInput').value.trim();
+  if (!url) return;
+  $('#addFeedBtn').disabled = true;
+  try { await post('feeds', { url }); $('#feedInput').value = ''; await renderPodcast(); }
+  finally { $('#addFeedBtn').disabled = false; }
+};
+
+// ---------- Talk (AI 회화) ----------
+const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+const sessionId = () => localStorage['session:' + $('#character').value] ??= crypto.randomUUID();
+let recog, ttsUnlocked = false;
+
+async function loadTalk() {
+  if (!$('#character').options.length) {
+    const chars = await api('characters');
+    $('#character').replaceChildren(...chars.map((c) => h('option', { value: c.id, textContent: `${c.emoji} ${c.name} — ${c.tagline}` })));
+    $('#character').value = localStorage.character || chars[0].id;
+  }
+  const msgs = await api(`chat?session=${sessionId()}`);
+  $('#chatLog').replaceChildren();
+  msgs.forEach((m) => bubble(m.role, m.content));
+  if (!msgs.length) bubble('assistant', '안녕하세요! 영어로 말을 걸어보세요. 🎤를 누르면 말로 할 수 있어요.').dataset.hint = '1';
+}
+function bubble(role, text) {
+  const el = h('div', { className: `msg ${role}`, textContent: text });
+  if (role === 'assistant') el.onclick = () => say(el.textContent, true);
+  $('#chatLog').append(el);
+  el.scrollIntoView({ block: 'end' });
+  return el;
+}
+function say(text, force = false) {
+  if (!window.speechSynthesis || (!force && !$('#speak').checked)) return listenAgain();
+  speechSynthesis.cancel();
+  const u = new SpeechSynthesisUtterance(text);
+  u.lang = /[가-힣]/.test(text) ? 'ko-KR' : 'en-US';
+  u.onend = listenAgain;
+  speechSynthesis.speak(u);
+}
+function listenAgain() { if ($('#handsFree').checked && SR) listen(); }
+// iOS only lets speech start from a tap; speaking once inside a tap unlocks it for later replies.
+function unlockTts() {
+  if (ttsUnlocked || !window.speechSynthesis) return;
+  speechSynthesis.speak(new SpeechSynthesisUtterance(''));
+  ttsUnlocked = true;
+}
+async function sendChat(text) {
+  text = text.trim();
+  if (!text) return;
+  $('#chatLog').querySelector('[data-hint]')?.remove();
+  $('#chatInput').value = '';
+  bubble('user', text);
+  const pending = bubble('assistant', '…');
+  try {
+    const { reply } = await post('chat', { session: sessionId(), character: $('#character').value, message: text });
+    pending.textContent = reply;
+    pending.scrollIntoView({ block: 'end' });
+    say(reply);
+  } catch { pending.remove(); }
+}
+function listen() {
+  recog?.abort();
+  let heard = '';
+  recog = new SR();
+  recog.lang = $('#lang').value;
+  recog.interimResults = true;
+  recog.onresult = (e) => { heard = [...e.results].map((r) => r[0].transcript).join(''); $('#chatInput').value = heard; };
+  recog.onend = () => { $('#mic').classList.remove('on'); recog = null; sendChat(heard); };
+  recog.onerror = (e) => { if (e.error === 'not-allowed') alert('마이크/음성 인식 권한이 필요해요.'); };
+  $('#mic').classList.add('on');
+  recog.start();
+}
+
+if (!SR) { $('#mic').hidden = true; $('#handsFree').parentElement.hidden = true; $('#lang').hidden = true; }
+$('#mic').onclick = () => { unlockTts(); window.speechSynthesis?.cancel(); recog ? recog.stop() : listen(); };
+$('#sendChat').onclick = () => { unlockTts(); sendChat($('#chatInput').value); };
+$('#chatInput').onkeydown = (e) => { if (e.key === 'Enter' && !e.isComposing) { unlockTts(); sendChat(e.target.value); } };
+$('#character').onchange = () => { localStorage.character = $('#character').value; loadTalk(); };
+$('#newChat').onclick = () => { localStorage.removeItem('session:' + $('#character').value); loadTalk(); };
+
+// ---------- Boot ----------
+(async () => {
+  const [cards, recordings, checks] = await Promise.all([api('cards'), api('recordings'), api('checks')]);
+  Object.assign(state, { cards, recordings, checks: new Set(checks.map((c) => `${c.date}|${c.step}`)) });
+  state.range = isWeekend() ? 4 : 0;
+  renderChecks();
+  setDay(Math.max(1, maxDay()));
+  renderWords();
+})();
+</script>
+</body>
+</html>
