@@ -84,7 +84,7 @@ async function api(req, env, url) {
 
   switch (`${req.method} ${res}${rawId ? '/:id' : ''}`) {
     case 'GET cards':
-      return json(await sql`select id, kind, day, en, ko, tag from cards order by day nulls last, id`);
+      return json(await sql`select id, kind, day, en, ko, tag, known from cards order by day nulls last, id`);
     case 'POST cards': {
       const items = await req.json();
       if (!Array.isArray(items) || !items.length || items.length > 500) return json({ error: 'items[] 필요' }, 400);
@@ -97,8 +97,9 @@ async function api(req, env, url) {
       return json({ ok: true });
     }
     case 'PATCH cards/:id': {
-      const { ko } = await req.json();
-      await sql`update cards set ko = ${String(ko ?? '').trim().slice(0, 300)} where id = ${id}`;
+      const { ko, known } = await req.json(); // either or both; null keeps the old value
+      await sql`update cards set ko = coalesce(${ko == null ? null : String(ko).trim().slice(0, 300)}, ko),
+        known = coalesce(${typeof known === 'boolean' ? known : null}, known) where id = ${id}`;
       return json({ ok: true });
     }
     case 'DELETE cards/:id':
@@ -126,7 +127,8 @@ async function api(req, env, url) {
       return json({ ok: true });
 
     case 'GET checks':
-      return json(await sql`select date::text as date, step from checks where date > current_date - 60`);
+      // ponytail: every row (~6 a day, tiny for years); filter by month if it ever gets big
+      return json(await sql`select date::text as date, step from checks order by date`);
     case 'POST checks': {
       const { date, step, done } = await req.json();
       if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || !/^[a-z]{1,20}$/.test(step)) return json({ error: 'bad check' }, 400);
@@ -162,7 +164,10 @@ async function api(req, env, url) {
       const text = String(message ?? '').trim();
       if (!UUID.test(session ?? '') || !persona || !text || text.length > 2000) return json({ error: 'bad chat' }, 400);
       const history = (await sql`select role, content from messages where session = ${session} order by id desc limit 20`).reverse();
-      const reply = await ai(env, [{ role: 'system', content: persona.prompt }, ...history, { role: 'user', content: text }], 400);
+      const msgs = [{ role: 'system', content: persona.prompt }, ...history, { role: 'user', content: text }];
+      let reply = await ai(env, msgs, 400);
+      if (/\p{Script=Hangul}/u.test(reply)) // English-only practice: one retry if Korean slipped in
+        reply = await ai(env, [...msgs, { role: 'assistant', content: reply }, { role: 'user', content: 'Say that again in English only. No Korean at all.' }], 400);
       if (!reply) return json({ error: 'AI 응답이 비어 있어요. 다시 시도해주세요.' }, 502);
       await sql.transaction([
         sql`insert into messages (session, character, role, content) values (${session}, ${character}, 'user', ${text})`,

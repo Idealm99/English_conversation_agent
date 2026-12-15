@@ -101,6 +101,9 @@ button.item:active, .item.tappable:active { background: var(--fill); }
 .round-btn.primary svg { stroke-width: 2.4; }
 .icon-btn { width: 36px; height: 36px; display: grid; place-items: center; border-radius: 50%; color: var(--accent); flex: none; }
 .icon-btn:active { background: var(--fill); }
+.speak-btn { width: 44px; height: 44px; background: color-mix(in srgb, var(--accent) 13%, transparent); transition: transform .1s; }
+.speak-btn svg { width: 25px; height: 25px; }
+.speak-btn:active { background: color-mix(in srgb, var(--accent) 22%, transparent); transform: scale(.92); }
 .del { color: var(--red); display: none; }
 .editing .del { display: grid; }
 
@@ -138,14 +141,18 @@ input[type=time] { border: 0; background: var(--fill); border-radius: 8px; paddi
 .check.done .tick { background: var(--green); border-color: var(--green); }
 .check.done .tick::after { content: ""; width: 6px; height: 11px; border: solid #fff; border-width: 0 2.4px 2.4px 0; transform: translateY(-1px) rotate(45deg); }
 .check.done .main b { color: var(--sub); }
+.month-nav { display: flex; align-items: center; justify-content: space-between; margin: -6px -8px 10px; }
+.month-nav .icon-btn { font-size: 26px; line-height: 1; }
 .streak { display: grid; grid-template-columns: repeat(7, 1fr); gap: 10px 6px; }
-.streak span {
+.streak small { text-align: center; font-size: 12px; color: var(--sub); }
+.streak button {
   aspect-ratio: 1; max-width: 40px; margin: auto; width: 100%; border-radius: 50%;
   display: grid; place-items: center; font-size: 13px; font-variant-numeric: tabular-nums;
   background: color-mix(in srgb, var(--green) calc(var(--a, 0) * 100%), var(--fill));
 }
-.streak span.full { color: #fff; font-weight: 600; }
-.streak span.today { box-shadow: 0 0 0 2px var(--card), 0 0 0 4px var(--accent); }
+.streak button:disabled { background: none; }
+.streak .full { color: #fff; font-weight: 600; }
+.streak .today { box-shadow: 0 0 0 2px var(--card), 0 0 0 4px var(--accent); }
 
 /* ---------- 문장 ---------- */
 .day-nav { display: flex; align-items: center; justify-content: space-between; margin: 4px 0 14px; }
@@ -201,6 +208,8 @@ body:has(#chatInput:focus) .composer { bottom: 0; padding-bottom: calc(8px + var
 /* ---------- 단어장 · 팟캐스트 ---------- */
 #wordSearch { margin-top: 2px; }
 .word b { font-size: 18px; }
+.word .tick { position: relative; }
+.word .tick::before { content: ""; position: absolute; inset: -12px; } /* bigger tap target */
 details.more { margin-top: 18px; }
 details.more summary { color: var(--accent); cursor: pointer; }
 details.more textarea { margin-top: 12px; background: var(--fill); }

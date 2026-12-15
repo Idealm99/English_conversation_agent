@@ -33,8 +33,15 @@
     <h2 class="group-title">오늘 할 일</h2>
     <div id="checklist" class="list"></div>
 
-    <h2 class="group-title">최근 2주</h2>
-    <div id="streak" class="card streak"></div>
+    <h2 class="group-title">연습 기록</h2>
+    <div class="card">
+      <div class="month-nav">
+        <button id="prevMonth" class="icon-btn" aria-label="이전 달">‹</button>
+        <b id="monthLabel"></b>
+        <button id="nextMonth" class="icon-btn" aria-label="다음 달">›</button>
+      </div>
+      <div id="streak" class="streak"></div>
+    </div>
 
     <h2 class="group-title">바로가기</h2>
     <div class="list">
@@ -80,7 +87,6 @@
     <div class="chips">
       <label class="chip toggle"><input type="checkbox" id="speak" checked>🔊 읽기</label>
       <label class="chip toggle needs-sr"><input type="checkbox" id="handsFree">🎧 핸즈프리</label>
-      <button id="langBtn" class="chip needs-sr"></button>
     </div>
     <div id="chatLog"></div>
     <form id="composer" class="composer">
@@ -98,6 +104,9 @@
   <section id="words" data-title="단어장" hidden>
     <div class="segmented" id="wordTabs">
       <button data-wt="mine">내 단어</button><button data-wt="ngsl">NGSL 필수 2800</button>
+    </div>
+    <div class="segmented" id="knownTabs">
+      <button data-k="">전체</button><button data-k="todo">외울 단어</button><button data-k="done">외운 단어</button>
     </div>
     <input type="search" id="wordSearch" placeholder="단어·뜻 검색" autocapitalize="none">
     <div class="toolbar">

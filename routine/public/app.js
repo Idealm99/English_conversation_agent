@@ -51,20 +51,27 @@ function toast(msg) {
   toast.timer = setTimeout(hide, 1800);
 }
 
+// Mixed replies ("좋아요! 'How are you?'는 …") are read run by run, each in its own voice;
+// one Korean voice for the whole text gives English a Korean accent.
+const speechParts = (text) => text.split(/([A-Za-z][^\p{Script=Hangul}]*)/u).filter((p) => /[\p{L}\p{N}]/u.test(p));
 function speak(text, onend) {
   if (!window.speechSynthesis) return onend?.();
   speechSynthesis.cancel();
-  const u = new SpeechSynthesisUtterance(text);
-  u.lang = /[가-힣]/.test(text) ? 'ko-KR' : 'en-US';
-  u.rate = 0.95;
-  if (onend) u.onend = onend;
-  speechSynthesis.speak(u);
+  const parts = speechParts(text);
+  if (!parts.length) return onend?.();
+  parts.forEach((p, i) => {
+    const u = new SpeechSynthesisUtterance(p);
+    u.lang = /[A-Za-z]/.test(p) ? 'en-US' : 'ko-KR';
+    u.rate = 0.95;
+    if (onend && i === parts.length - 1) u.onend = onend;
+    speechSynthesis.speak(u);
+  });
 }
 // iOS only lets speech start from a tap; one silent utterance inside the first tap unlocks later replies.
 document.addEventListener('click', () => window.speechSynthesis?.speak(new SpeechSynthesisUtterance('')), { once: true, capture: true });
 
 const speakBtn = (text) => {
-  const b = h('button', { className: 'icon-btn', title: '듣기' }, icon('speaker'));
+  const b = h('button', { className: 'icon-btn speak-btn', title: '듣기' }, icon('speaker'));
   b.onclick = (e) => { e.stopPropagation(); speak(text); };
   return b;
 };
@@ -82,7 +89,7 @@ const delBtn = (label, path, after) => {
 const parseLines = (text) => text.split('\n').map((l) => l.trim()).filter(Boolean)
   .map((l) => { const [en, ...ko] = l.split(/\s*[|\t]\s*/); return { en, ko: ko.join(' ') }; });
 
-const state = { cards: [], recordings: [], checks: new Set(), steps: [], day: 1, range: 0, hide: '', wordTab: 'mine', wordLimit: 200 };
+const state = { cards: [], recordings: [], checks: new Set(), steps: [], day: 1, range: 0, hide: '', wordTab: 'mine', wordLimit: 200, known: localStorage.wordKnown ?? '', monthOff: 0 };
 const sentences = () => state.cards.filter((c) => c.kind === 'sentence');
 const words = () => state.cards.filter((c) => c.kind === 'word');
 const myWords = () => words().filter((w) => !w.tag).reverse(); // newest first
@@ -138,10 +145,7 @@ function renderToday() {
     return row;
   }));
 
-  $('#streak').replaceChildren(...Array.from({ length: 14 }, (_, i) => {
-    const d = kst(i - 13), st = stepsOn(d), n = st.filter((s) => isDone(d, s.id)).length, a = st.length ? n / st.length : 0;
-    return h('span', { className: `${i === 13 ? 'today' : ''} ${a >= .5 ? 'full' : ''}`, style: `--a:${a}`, title: `${d} · ${n}/${st.length}`, textContent: +d.slice(8) });
-  }));
+  renderMonth();
 
   const cnt = sentences().filter((c) => c.day === state.day).length;
   $('#todayDayTitle').textContent = `Day ${state.day} 문장`;
@@ -149,6 +153,26 @@ function renderToday() {
   const ons = state.steps.filter((s) => s.on).length;
   $('#alarmSummary').textContent = ons ? `${ons}개 시간 설정됨` : '꺼짐';
 }
+function renderMonth() {
+  const today = kst(), [ty, tm] = today.split('-').map(Number);
+  const first = new Date(Date.UTC(ty, tm - 1 + state.monthOff, 1)), ym = first.toISOString().slice(0, 7);
+  const y = first.getUTCFullYear(), m = first.getUTCMonth();
+  const oldest = [...state.checks].reduce((a, k) => (k < a ? k : a), today).slice(0, 7);
+  $('#monthLabel').textContent = `${y}년 ${m + 1}월`;
+  $('#prevMonth').disabled = ym <= oldest;
+  $('#nextMonth').disabled = state.monthOff >= 0;
+  const cells = Array.from({ length: new Date(Date.UTC(y, m + 1, 0)).getUTCDate() }, (_, i) => {
+    const d = `${ym}-${String(i + 1).padStart(2, '0')}`, st = stepsOn(d), done = st.filter((s) => isDone(d, s.id));
+    const a = st.length ? done.length / st.length : 0;
+    const b = h('button', { className: `${d === today ? 'today' : ''} ${a >= .5 ? 'full' : ''}`, style: `--a:${a}`, textContent: i + 1, disabled: d > today });
+    b.onclick = () => toast(`${m + 1}/${i + 1} · ${done.length ? done.map((s) => s.title).join(', ') : '기록 없음'}`);
+    return b;
+  });
+  $('#streak').replaceChildren(...[...'일월화수목금토'].map((w) => h('small', { textContent: w })),
+    ...Array.from({ length: first.getUTCDay() }, () => h('i')), ...cells);
+}
+$('#prevMonth').onclick = () => { state.monthOff--; renderMonth(); };
+$('#nextMonth').onclick = () => { state.monthOff++; renderMonth(); };
 async function toggleCheck(date, step) {
   const key = `${date}|${step}`, next = !state.checks.has(key);
   next ? state.checks.add(key) : state.checks.delete(key);
@@ -270,7 +294,7 @@ $('#rec').onclick = async () => {
 // ---------- 회화 ----------
 const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
 if (!SR) document.body.classList.add('no-sr');
-const talk = { chars: null, char: localStorage.character, lang: localStorage.lang || 'en-US' };
+const talk = { chars: null, char: localStorage.character };
 const sessionId = () => localStorage['session:' + talk.char] ??= crypto.randomUUID();
 let recog;
 
@@ -296,7 +320,6 @@ function renderChips() {
     return b;
   }));
   $('#charLine').textContent = talk.chars.find((c) => c.id === talk.char)?.tagline ?? '';
-  $('#langBtn').textContent = talk.lang === 'en-US' ? '🎤 EN' : '🎤 한국어';
 }
 function bubble(role, text, scroll = true) {
   $('#chatLog .empty')?.remove();
@@ -326,7 +349,7 @@ function listen() {
   recog?.abort();
   let heard = '';
   recog = new SR();
-  recog.lang = talk.lang;
+  recog.lang = 'en-US'; // conversation is English-only
   recog.interimResults = true;
   recog.onresult = (e) => { heard = [...e.results].map((r) => r[0].transcript).join(''); $('#chatInput').value = heard; };
   recog.onend = () => { $('#mic').classList.remove('on'); recog = null; sendChat(heard); };
@@ -337,7 +360,6 @@ function listen() {
 $('#mic').onclick = () => { window.speechSynthesis?.cancel(); recog ? recog.stop() : listen(); };
 $('#composer').onsubmit = (e) => { e.preventDefault(); sendChat($('#chatInput').value); };
 $('#chatInput').onkeydown = (e) => { if (e.key === 'Enter' && e.isComposing) e.preventDefault(); }; // finish Korean IME first
-$('#langBtn').onclick = () => { talk.lang = localStorage.lang = talk.lang === 'en-US' ? 'ko-KR' : 'en-US'; renderChips(); };
 $('#newChat').onclick = () => {
   if (!$('#chatLog .msg')) return; // already a fresh conversation
   localStorage.removeItem('session:' + talk.char);
@@ -371,16 +393,29 @@ async function renderHistory() {
 
 // ---------- 단어장 ----------
 const tabWords = () => (state.wordTab === 'ngsl' ? ngslWords() : myWords());
+const visibleWords = () => {
+  const q = $('#wordSearch').value.trim().toLowerCase(), k = state.known;
+  return tabWords().filter((w) => (!k || (k === 'done') === w.known) && (!q || `${w.en} ${w.ko}`.toLowerCase().includes(q)));
+};
+async function toggleKnown(w) {
+  w.known = !w.known;
+  renderWords();
+  try { await patch(`cards/${w.id}`, { known: w.known }); }
+  catch { w.known = !w.known; renderWords(); }
+}
 function renderWords() {
-  const all = tabWords(), q = $('#wordSearch').value.trim().toLowerCase();
-  const matched = q ? all.filter((w) => `${w.en} ${w.ko}`.toLowerCase().includes(q)) : all;
+  const all = tabWords(), matched = visibleWords(), q = $('#wordSearch').value.trim();
   const shown = matched.slice(0, state.wordLimit); // ponytail: paged render; 2800 rows at once lag on phones
   $$('#wordTabs button').forEach((b) => b.setAttribute('aria-pressed', b.dataset.wt === state.wordTab));
-  $('#wordCount').textContent = q ? `${matched.length} / ${all.length}개` : `${all.length}개`;
+  $$('#knownTabs button').forEach((b) => b.setAttribute('aria-pressed', b.dataset.k === state.known));
+  $('#wordCount').textContent = `${state.known || q ? `${matched.length}개 · ` : ''}외움 ${all.filter((w) => w.known).length} / ${all.length}`;
   $('#wordMore').hidden = matched.length <= shown.length;
   $('#wordMore').textContent = `더 보기 (${matched.length - shown.length}개 남음)`;
   $('#wordList').replaceChildren(...shown.map((w) => {
-    const row = h('div', { className: 'item word tappable', title: '눌러서 뜻 고치기' },
+    const tick = h('button', { className: 'tick', role: 'checkbox', ariaLabel: `${w.en} 외웠어요` });
+    tick.setAttribute('aria-checked', w.known);
+    tick.onclick = (e) => { e.stopPropagation(); toggleKnown(w); };
+    const row = h('div', { className: `item word tappable check${w.known ? ' done' : ''}`, title: '눌러서 뜻 고치기' }, tick,
       h('span', { className: 'main' }, h('b', { textContent: w.en }), w.ko && h('small', { textContent: w.ko })),
       speakBtn(w.en),
       delBtn(w.en, `cards/${w.id}`, loadCards));
@@ -394,12 +429,16 @@ function renderWords() {
     };
     return row;
   }));
-  if (!shown.length) $('#wordList').replaceChildren(h('div', { className: 'empty', textContent: q ? '검색 결과가 없어요.' : state.wordTab === 'ngsl' ? 'NGSL 단어가 아직 없어요.'
+  if (!shown.length) $('#wordList').replaceChildren(h('div', { className: 'empty', textContent: q ? '검색 결과가 없어요.'
+    : state.known === 'done' && all.length ? '아직 외운 단어가 없어요. 단어 왼쪽 동그라미를 눌러 체크하세요.'
+    : state.known === 'todo' && all.length ? '다 외웠어요 🎉'
+    : state.wordTab === 'ngsl' ? 'NGSL 단어가 아직 없어요.'
     : '아직 단어가 없어요. 오른쪽 위 ＋단어를 누르거나, 문장·대화에서 모르는 단어를 길게 눌러 선택하세요.' }));
 }
 $('#wordSearch').oninput = () => { state.wordLimit = 200; renderWords(); };
 $('#wordMore').onclick = () => { state.wordLimit += 300; renderWords(); };
 $$('#wordTabs button').forEach((b) => b.onclick = () => { state.wordTab = b.dataset.wt; state.wordLimit = 200; renderWords(); scrollTo(0, 0); });
+$$('#knownTabs button').forEach((b) => b.onclick = () => { state.known = localStorage.wordKnown = b.dataset.k; state.wordLimit = 200; renderWords(); });
 $('#addWordBulk').onclick = async () => {
   const items = parseLines($('#wordBulk').value).map((x) => ({ ...x, kind: 'word' }));
   if (!items.length) return;
@@ -410,7 +449,7 @@ $('#addWordBulk').onclick = async () => {
 };
 $('#exportAnki').onclick = () => {
   const clean = (s) => String(s ?? '').replace(/[\t\r\n]+/g, ' ');
-  const tsv = tabWords().map((w) => `${clean(w.en)}\t${clean(w.ko)}`).join('\n');
+  const tsv = visibleWords().map((w) => `${clean(w.en)}\t${clean(w.ko)}`).join('\n');
   h('a', { href: URL.createObjectURL(new Blob([tsv], { type: 'text/plain' })), download: `${state.wordTab === 'ngsl' ? 'ngsl' : 'words'}-${kst()}.txt` }).click();
 };
 
